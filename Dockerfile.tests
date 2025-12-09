@@ -1,0 +1,42 @@
+# Build stage
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+
+# Copy solution and project files
+COPY ["KanbanCoursework.sln", "./"]
+COPY ["KanbanApp/KanbanApp.csproj", "KanbanApp/"]
+COPY ["KanbanApp.Tests/KanbanApp.Tests.csproj", "KanbanApp.Tests/"]
+
+# Restore dependencies
+RUN dotnet restore "KanbanCoursework.sln"
+
+# Copy all source code
+COPY KanbanApp/ KanbanApp/
+COPY KanbanApp.Tests/ KanbanApp.Tests/
+
+# Build the test project
+WORKDIR "/src/KanbanApp.Tests"
+RUN dotnet build "KanbanApp.Tests.csproj" -c Release -o /app/build
+
+# Runtime stage for tests - works on both AMD64 and ARM64
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS final
+WORKDIR /app
+
+# Install Chromium and ChromeDriver (cross-platform compatible)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    chromium \
+    chromium-driver \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy built test project
+COPY --from=build /app/build .
+COPY --from=build /src/KanbanApp.Tests/KanbanApp.Tests.csproj .
+
+# Copy wait script
+COPY wait-for-webapp.sh /app/wait-for-webapp.sh
+RUN chmod +x /app/wait-for-webapp.sh
+
+# Run tests after waiting for webapp
+ENTRYPOINT ["/app/wait-for-webapp.sh", "dotnet", "test", "KanbanApp.Tests.dll", "--logger", "console;verbosity=detailed"]
+
